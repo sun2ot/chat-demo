@@ -64,8 +64,18 @@ export type TextPart = {
   isTemplate?: boolean
 }
 
+/** 生成图片块：由支持的供应商（如 OpenAI Responses 的 image_generation）返回 */
+export type ImagePart = {
+  type: 'image'
+  src: string
+  alt?: string
+  revisedPrompt?: string
+  status?: 'generating' | 'done' | 'failed'
+  progress?: string
+}
+
 /** 服务端工具调用与结果块按协议原样保存；历史请求只回传 read_link 调用与结果 */
-export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock
+export type ReplyBlock = ThinkingPart | TextPart | ImagePart | ServerToolBlock
 
 /**
  * pending：已发出请求，还没收到事件；streaming：正在接收；
@@ -79,10 +89,16 @@ export type AssistantMessage = MessageBranch & {
   createdAt: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
+  /** OpenCode-style provider id used for this reply. */
+  provider?: string
+  /** Reasoning effort selected when this reply was created. */
+  reasoningEffort?: string
   /** 请求时是否开启深度思考 */
   thinking?: boolean
-  /** 请求时是否声明 deepseek_web_search；关闭时仍声明 deepseek_read_url */
+  /** 请求时是否声明联网搜索工具；关闭时 DeepSeek 仍声明 read_url */
   search?: boolean
+  /** 请求时是否开启图片生成工具 */
+  imageGeneration?: boolean
   /** 本轮请求的系统信息快照；各回答版本独立保存，续写沿用。历史消息中缺省的快照保持为空。 */
   latestReminder?: string
   /** 是否允许作为续写前缀；仍需满足回复状态与内容限制。 */
@@ -114,6 +130,10 @@ export type Session = {
   updatedAt: number
   /** 包含所有分支的消息，按创建顺序存储。 */
   messages: Message[]
+  /** Model/provider selected for the next request in this conversation. */
+  providerId?: string
+  modelId?: string
+  reasoningEffort?: string
   /** undefined 表示线性消息列表；null 表示空会话。 */
   rootMessageId?: string | null
 }

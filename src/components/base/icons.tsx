@@ -398,6 +398,17 @@ export const IconGlobeLanguageOutline14 = () => (
   </svg>
 )
 
+export const IconImageOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M2 2.5C2 1.94772 2.44772 1.5 3 1.5H13C13.5523 1.5 14 1.94772 14 2.5V13.5C14 14.0523 13.5523 14.5 13 14.5H3C2.44772 14.5 2 14.0523 2 13.5V2.5ZM3.2 3.2V12.8H12.8V3.2H3.2ZM5.6 5.8C5.6 6.5732 4.9732 7.2 4.2 7.2C3.4268 7.2 2.8 6.5732 2.8 5.8C2.8 5.0268 3.4268 4.4 4.2 4.4C4.9732 4.4 5.6 5.0268 5.6 5.8ZM4.2 5.2C4.53137 5.2 4.8 5.46863 4.8 5.8C4.8 6.13137 4.53137 6.4 4.2 6.4C3.86863 6.4 3.6 6.13137 3.6 5.8C3.6 5.46863 3.86863 5.2 4.2 5.2ZM12.4 11.1L9.7 7.3L6.7 11.2L5.4 9.9L3.4 12.5H12.4V11.1Z"
+      fill="currentColor"
+    />
+  </svg>
+)
+
 export const IconLinkOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

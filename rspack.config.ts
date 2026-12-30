@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig } from '@rspack/cli'
 import { rspack, type Configuration } from '@rspack/core'
 
@@ -23,71 +24,183 @@ type ConfigOptions = {
   devServer?: Configuration['devServer']
 }
 
+const providerProxy = async (
+  request: IncomingMessage,
+  response: ServerResponse,
+  next: (error?: unknown) => void
+) => {
+  if (
+    !request.url?.startsWith('/__provider_proxy') &&
+    !request.url?.startsWith('/__provider_models')
+  ) {
+    next()
+    return
+  }
+  try {
+    const url = new URL(request.url, 'http://localhost')
+    const target = url.searchParams.get('url')
+    if (!target || !['http:', 'https:'].includes(new URL(target).protocol)) {
+      response.statusCode = 400
+      response.end('Invalid provider URL')
+      return
+    }
+    const apiKey = request.headers['x-provider-api-key']
+    const protocol = request.headers['x-provider-protocol']
+    const headers: Record<string, string> = {}
+    for (const name of [
+      'authorization',
+      'x-api-key',
+      'anthropic-version',
+      'anthropic-beta',
+      'content-type',
+      'accept',
+    ]) {
+      const value = request.headers[name]
+      if (typeof value === 'string') {
+        headers[name] = value
+      }
+    }
+    if (typeof apiKey === 'string' && !headers.authorization && !headers['x-api-key']) {
+      if (protocol === 'anthropic') {
+        headers['x-api-key'] = apiKey
+        headers['anthropic-version'] = '2023-06-01'
+      } else {
+        headers.Authorization = `Bearer ${apiKey}`
+      }
+    }
+    const chunks: Uint8Array[] = []
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      for await (const chunk of request) {
+        chunks.push(
+          typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk)
+        )
+      }
+    }
+    const requestBody = chunks.length
+      ? (() => {
+          const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+          const combined = new Uint8Array(total)
+          let offset = 0
+          for (const chunk of chunks) {
+            combined.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+          return combined
+        })()
+      : undefined
+    const upstream = await fetch(target, {
+      method: request.method ?? 'GET',
+      headers,
+      ...(requestBody ? { body: requestBody as BodyInit } : {}),
+    })
+    response.statusCode = upstream.status
+    const contentType = upstream.headers.get('content-type')
+    if (contentType) {
+      response.setHeader('content-type', contentType)
+    }
+    if (!upstream.body) {
+      response.end()
+      return
+    }
+    const reader = upstream.body.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      response.write(Buffer.from(value))
+    }
+    response.end()
+  } catch (error) {
+    response.statusCode = 502
+    response.end(error instanceof Error ? error.message : String(error))
+  }
+}
+
 /** 创建构建配置，支持自定义 API 地址和开发服务器选项 */
 export const createConfig = ({
   apiOrigin = 'https://api.deepseek.com',
   devServer,
-}: ConfigOptions = {}): Configuration => ({
-  mode: dev ? 'development' : 'production',
-  entry: './src/main.tsx',
-  output: {
-    path: path.resolve(root, 'dist'),
-    // 运行时按当前脚本地址推导资源路径，file:// 下异步 chunk、字体都按相对位置加载
-    publicPath: 'auto',
-    filename: 'static/js/[name].[contenthash:8].js',
-    chunkFilename: 'static/js/async/[name].[contenthash:8].js',
-    cssFilename: 'static/css/[name].[contenthash:8].css',
-    cssChunkFilename: 'static/css/async/[name].[contenthash:8].css',
-    assetModuleFilename: 'static/media/[name].[contenthash:8][ext]',
-    clean: true,
-  },
-  devtool: dev ? 'cheap-module-source-map' : false,
-  // 开发模式预编译异步模块，保持首次加载代码高亮和公式时的页面状态
-  lazyCompilation: false,
-  resolve: {
-    extensions: ['.tsx', '.ts', '.js'],
-    // 将 .js 导入路径解析到同名 .ts、.tsx 或 .js 文件
-    extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
-  },
-  module: {
-    // CSS Modules 使用默认导出：`import styles from './x.module.css'`
-    parser: { 'css/module': { namedExports: false } },
-    generator: { 'css/module': { localIdentName: '[local]-[hash:6]' } },
-    rules: [
-      { test: /\.module\.css$/, type: 'css/module', use: [cssLoader] },
-      { test: /\.css$/, exclude: /\.module\.css$/, type: 'css', use: [cssLoader] },
-      {
-        test: /\.(j|t)sx?$/,
-        exclude: /[\\/]node_modules[\\/]/,
-        loader: 'builtin:swc-loader',
-        options: {
-          jsc: {
-            parser: { syntax: 'typescript', tsx: true },
-            transform: { react: { runtime: 'automatic', development: dev } },
-            externalHelpers: true,
+}: ConfigOptions = {}): Configuration => {
+  const configuredSetupMiddlewares =
+    devServer && typeof devServer === 'object' ? devServer.setupMiddlewares : undefined
+  return {
+    mode: dev ? 'development' : 'production',
+    entry: './src/main.tsx',
+    output: {
+      path: path.resolve(root, 'dist'),
+      // 运行时按当前脚本地址推导资源路径，file:// 下异步 chunk、字体都按相对位置加载
+      publicPath: 'auto',
+      filename: 'static/js/[name].[contenthash:8].js',
+      chunkFilename: 'static/js/async/[name].[contenthash:8].js',
+      cssFilename: 'static/css/[name].[contenthash:8].css',
+      cssChunkFilename: 'static/css/async/[name].[contenthash:8].css',
+      assetModuleFilename: 'static/media/[name].[contenthash:8][ext]',
+      clean: true,
+    },
+    devtool: dev ? 'cheap-module-source-map' : false,
+    // 开发模式预编译异步模块，保持首次加载代码高亮和公式时的页面状态
+    lazyCompilation: false,
+    resolve: {
+      extensions: ['.tsx', '.ts', '.js'],
+      // 将 .js 导入路径解析到同名 .ts、.tsx 或 .js 文件
+      extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
+    },
+    module: {
+      // CSS Modules 使用默认导出：`import styles from './x.module.css'`
+      parser: { 'css/module': { namedExports: false } },
+      generator: { 'css/module': { localIdentName: '[local]-[hash:6]' } },
+      rules: [
+        { test: /\.module\.css$/, type: 'css/module', use: [cssLoader] },
+        { test: /\.css$/, exclude: /\.module\.css$/, type: 'css', use: [cssLoader] },
+        {
+          test: /\.(j|t)sx?$/,
+          exclude: /[\\/]node_modules[\\/]/,
+          loader: 'builtin:swc-loader',
+          options: {
+            jsc: {
+              parser: { syntax: 'typescript', tsx: true },
+              transform: { react: { runtime: 'automatic', development: dev } },
+              externalHelpers: true,
+            },
+            env: { targets },
           },
-          env: { targets },
+          type: 'javascript/auto',
         },
-        type: 'javascript/auto',
-      },
-      { test: /\.(woff2?|ttf)$/, type: 'asset/resource' },
+        { test: /\.(woff2?|ttf)$/, type: 'asset/resource' },
+      ],
+    },
+    plugins: [
+      // 经典 defer 脚本支持 file:// 页面的资源加载
+      new rspack.HtmlRspackPlugin({
+        template: './src/index.html',
+        scriptLoading: 'defer',
+        meta: { 'application-version': version },
+      }),
+      new rspack.DefinePlugin({ __API_ORIGIN__: JSON.stringify(apiOrigin) }),
+      new rspack.CopyRspackPlugin({
+        patterns: [{ from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' }],
+      }),
     ],
-  },
-  plugins: [
-    // 经典 defer 脚本支持 file:// 页面的资源加载
-    new rspack.HtmlRspackPlugin({
-      template: './src/index.html',
-      scriptLoading: 'defer',
-      meta: { 'application-version': version },
-    }),
-    new rspack.DefinePlugin({ __API_ORIGIN__: JSON.stringify(apiOrigin) }),
-    new rspack.CopyRspackPlugin({
-      patterns: [{ from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' }],
-    }),
-  ],
-  performance: { hints: false },
-  devServer: { port: 8090, ...devServer },
-})
+    performance: { hints: false },
+    devServer: {
+      port: 8090,
+      ...devServer,
+      setupMiddlewares: (middlewares, server) => {
+        const withProviderProxy = [
+          {
+            name: 'provider-models-proxy',
+            middleware: providerProxy,
+          },
+          ...middlewares,
+        ]
+        return configuredSetupMiddlewares
+          ? configuredSetupMiddlewares(withProviderProxy, server)
+          : withProviderProxy
+      },
+    },
+  }
+}
 
 // eslint-disable-next-line import/no-default-export
 export default defineConfig(createConfig())

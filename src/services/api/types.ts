@@ -4,7 +4,8 @@
  * 声明 deepseek_web_search / deepseek_read_url 或设置 safety_check.level 为 high 时进入扩展模式。
  */
 
-export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro'
+/** Model ids come from the selected provider. */
+export type ChatModel = string
 
 // ---------- 响应：内容块 ----------
 
@@ -47,11 +48,13 @@ export type ServerToolUseBlock = {
   type: 'server_tool_use'
   /** srvtoolu_{s|ds|rl|is|dis}_{序号}_{32 位 hex} */
   id: string
-  /** 文字搜索与图搜均为 deepseek_web_search；read_link 为 deepseek_read_url */
-  name: 'deepseek_web_search' | 'deepseek_read_url'
+  /** 文字搜索与图搜均为 deepseek_web_search，read_link 为 deepseek_read_url；标准服务端工具使用各自名称 */
+  name: string
   input: ServerToolInput
   caller: { type: 'direct' }
   kind: ServerToolKind
+  /** 流式 input_json_delta 的临时缓冲，块结束后解析到 input 并移除 */
+  pendingInput?: string
 }
 
 export type WebSearchResult = {
@@ -74,7 +77,7 @@ export type WebSearchResult = {
 
 export type WebSearchToolResultError = {
   type: 'web_search_tool_result_error'
-  error_code: 'unavailable'
+  error_code: string
 }
 
 export type WebSearchToolResultBlock = {
@@ -121,9 +124,40 @@ export type ServerToolBlock =
 /** 用于识别客户端工具调用的内容块类型 */
 export type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: unknown }
 
+/** 生成图片块：仅由本应用客户端归一化器产出，服务端协议没有对应块 */
+export type ImageStatus = 'generating' | 'done' | 'failed'
+
+export type ImageBlock = {
+  type: 'image'
+  /** data:image/... 或可访问的 URL；生成中暂为空字符串 */
+  src: string
+  alt?: string
+  revisedPrompt?: string
+  /** 缺省按完成处理，兼容已有历史记录 */
+  status?: ImageStatus
+  /** 生成阶段提示，例如 in_progress / generating */
+  progress?: string
+}
+
 // ---------- 请求 ----------
 
 export type TextBlockParam = { type: 'text'; text: string }
+
+/**
+ * 本地附件源：不经过供应商 Files API 时，直接以 data URL / base64 / 提取文本随请求发送。
+ * 历史只保存这条记录的本地 id，实际内容每次发送前从 IndexedDB 读取。
+ */
+export type LocalFileSource = {
+  type: 'local'
+  file_id: string
+  name: string
+  mime_type: string
+  is_image: boolean
+  data_url?: string
+  base64?: string
+  text?: string
+  truncated?: boolean
+}
 
 /**
  * 文件块：引用经 Files API 上传的文件，图片用 image、其余用 document；
@@ -131,7 +165,7 @@ export type TextBlockParam = { type: 'text'; text: string }
  */
 export type FileBlockParam = {
   type: 'image' | 'document'
-  source: { type: 'file'; file_id: string }
+  source: { type: 'file'; file_id: string } | LocalFileSource
 }
 
 /** 接口接受的调用块；历史只回传 kind 为 read_link 的调用 */
@@ -177,6 +211,8 @@ export type CreateMessageRequest = {
   system: string
   messages: MessageParam[]
   thinking: { type: 'enabled' | 'disabled' }
+  /** OpenAI-compatible providers use this value when the model exposes effort levels. */
+  reasoning_effort?: string
   tools: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
   safety_check: { level: 'high' }
   title?: { enabled: boolean }
@@ -200,7 +236,12 @@ export type MessageUsage = {
 }
 
 /** content_block_start 携带的初始内容块；工具块已是完整内容 */
-export type OutputBlockStart = TextBlock | ThinkingBlock | ServerToolBlock | ToolUseBlock
+export type OutputBlockStart =
+  | TextBlock
+  | ThinkingBlock
+  | ServerToolBlock
+  | ToolUseBlock
+  | ImageBlock
 
 export type ContentBlockDelta =
   | { type: 'text_delta'; text: string }
@@ -208,6 +249,13 @@ export type ContentBlockDelta =
   | { type: 'signature_delta'; signature: string }
   | { type: 'citations_delta'; citation: TextCitation }
   | { type: 'input_json_delta'; partial_json: string }
+  | {
+      type: 'image_update'
+      src?: string
+      status?: ImageStatus
+      progress?: string
+      revisedPrompt?: string
+    }
 
 /** 流式事件：SSE 的 event 名与 JSON 的 type 相同，以 message_stop 结束，不发送 [DONE] */
 export type MessageStreamEvent =

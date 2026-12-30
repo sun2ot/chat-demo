@@ -7,7 +7,7 @@ import type {
   WebSearchResult,
   WebSearchToolResultBlock,
 } from '../api/types.js'
-import type { AssistantMessage, ThinkingPart } from './types.js'
+import type { AssistantMessage, ImagePart, ThinkingPart } from './types.js'
 
 /**
  * 由回复的内容块推导界面需要的结构：思考与工具步骤的时间线、带引用角标的正文、可引用的来源列表。
@@ -77,6 +77,8 @@ export type ReplyView = {
   sources: Source[]
   /** 搜索到的网页（去重），用于底部汇总与搜索结果列表 */
   searchResults: Source[]
+  /** 生成图片，按出现顺序 */
+  images: ImagePart[]
 }
 
 export const getSiteName = (url: string) => {
@@ -161,6 +163,7 @@ const joinTextBlocks = (
 ) => {
   let markdown = ''
   let text = ''
+  const cited: Source[] = []
   for (const block of blocks) {
     text += block.text
     const indexes = new Set<number>()
@@ -168,6 +171,9 @@ const joinTextBlocks = (
       const source = registry.add(citation.url, citation.title, null)
       if (source) {
         indexes.add(source.index)
+        if (!cited.includes(source)) {
+          cited.push(source)
+        }
       }
     }
     const body = indexes.size > 0 ? block.text.trimEnd() : block.text
@@ -177,7 +183,7 @@ const joinTextBlocks = (
     }
     markdown += block.text.slice(body.length)
   }
-  return { markdown, text }
+  return { markdown, text, cited }
 }
 
 export const buildReplyView = (reply: AssistantMessage, streaming: boolean): ReplyView => {
@@ -346,11 +352,19 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
   })
 
   const answer = pendingText.length > 0 ? joinTextBlocks(pendingText, registry) : null
+  if (answer) {
+    for (const source of answer.cited) {
+      if (!searchResults.includes(source)) {
+        searchResults.push(source)
+      }
+    }
+  }
   return {
     steps,
     answer: answer && answer.text ? answer : null,
     sources: registry.list,
     searchResults,
+    images: reply.blocks.filter((block): block is ImagePart => block.type === 'image'),
   }
 }
 

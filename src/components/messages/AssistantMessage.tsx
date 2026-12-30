@@ -54,7 +54,12 @@ export const AssistantMessage = memo(function AssistantMessage({
     .filter(Boolean)
     .join('\n\n')
   const copyText = responseText || notice?.text
-  const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
+  const waiting =
+    streaming &&
+    view.steps.length === 0 &&
+    !view.answer &&
+    !message.thinking &&
+    view.images.length === 0
   const summaryEntry = `${message.id}-summary`
   return (
     <div className={styles.message}>
@@ -75,6 +80,64 @@ export const AssistantMessage = memo(function AssistantMessage({
           disableLink={false}
           sources={view.sources}
         />
+      ) : null}
+      {!refused && view.images.length > 0 ? (
+        <div className={styles.images}>
+          {view.images.map((image, index) => {
+            const failed = image.status === 'failed'
+            const generating = image.status === 'generating'
+            const hasImage = image.src !== ''
+            return (
+              <figure
+                key={`${message.id}-image-${index}`}
+                className={styles.imageFigure}
+                aria-busy={generating}
+              >
+                {hasImage ? (
+                  <div className={styles.imageFrame}>
+                    <img src={image.src} alt={image.alt ?? ''} loading="lazy" />
+                    {generating ? (
+                      <div className={styles.imageOverlay}>
+                        <span className={styles.imageSpinner} />
+                        <span>{t('imageGenerating')}</span>
+                      </div>
+                    ) : null}
+                    {generating ? (
+                      <div className={styles.imageProgress}>
+                        <span />
+                      </div>
+                    ) : null}
+                    {failed ? (
+                      <div className={styles.imageError}>{t('imageGenerationFailed')}</div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div
+                    className={clsx(
+                      styles.imagePlaceholder,
+                      failed && styles.imagePlaceholderFailed
+                    )}
+                  >
+                    {failed ? (
+                      <span>{t('imageGenerationFailed')}</span>
+                    ) : (
+                      <>
+                        <span className={styles.imageSpinner} />
+                        <span>{t('imageGenerating')}</span>
+                        <div className={styles.imageProgress}>
+                          <span />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                {image.revisedPrompt && !failed ? (
+                  <figcaption>{image.revisedPrompt}</figcaption>
+                ) : null}
+              </figure>
+            )
+          })}
+        </div>
       ) : null}
       {waiting ? (
         <div className={styles.waiting}>
@@ -102,7 +165,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 <button
                   type="button"
                   className={styles.noticeAction}
-                  onClick={() => openSettings('data')}
+                  onClick={() => openSettings('providers')}
                 >
                   {t('changeApiKey')}
                 </button>

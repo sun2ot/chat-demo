@@ -34,6 +34,13 @@ The output is written to `dist/`. Deploy it to a static web server or open `dist
 - Upload, paste, or drag and drop attachments; use voice input and read replies aloud. A live audio spectrum appears in the first row of the input area while recording on mobile.
 - Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams.
 - Simplified Chinese and English, light and dark themes, mobile layouts, location settings, and chat history import and export.
+- Provider settings with trusted providers from models.dev and custom OpenAI Compatible, OpenAI Responses, or Anthropic endpoints. Models can be fetched from a provider after entering its Base URL and API key, then multi-select supported reasoning levels, context/output limits, and input modalities before saving. The current model menu combines model and reasoning-level selection.
+
+### Tools by protocol
+
+- **OpenAI Responses** (ChatGPT official API or a reverse proxy that forwards Responses): the search toggle enables the native `web_search` tool (with automatic fallback to `web_search_preview`), and the image toggle enables `image_generation`. Generated images are shown in the reply.
+- **Anthropic / DeepSeek**: standard Anthropic models use the official `web_search_20250305` tool. The built-in DeepSeek provider keeps using DeepSeek's Anthropic extensions (`deepseek_web_search`, `deepseek_read_url`, and the Files API) by default. Third-party providers never switch endpoints or protocols based on model names; every model follows the configured protocol. One provider card can list GPT, DeepSeek, and other models together under the same protocol.
+- **Image and file input**: attachments are uploaded through the Files API only for the built-in DeepSeek provider. Third-party providers read the original from IndexedDB and send images/PDFs inline as base64 according to their configured protocol; text, code, CSV, and DOCX/XLSX/PPTX are extracted to text locally before being sent.
 
 ## Data and storage
 

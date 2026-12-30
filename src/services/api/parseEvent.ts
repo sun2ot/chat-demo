@@ -3,6 +3,8 @@ import type {
   MessageStreamEvent,
   OutputBlockStart,
   TextCitation,
+  WebSearchResult,
+  WebSearchToolResultError,
 } from './types.js'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,17 +50,34 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
         signature: isOptionalString(value.signature) ? value.signature : undefined,
       } as OutputBlockStart
     case 'server_tool_use': {
-      const input = value.input
+      const id = value.id
+      const name = value.name
+      if (!isString(id) || !isString(name)) {
+        return null
+      }
+      // 标准 Anthropic 服务端搜索：content_block_start 的 input 可能为空，后续用 input_json_delta 补齐
+      if (name === 'web_search' || name.startsWith('web_search_')) {
+        const input = isRecord(value.input) ? value.input : {}
+        const query = isString(input.query) ? input.query : ''
+        return {
+          type: 'server_tool_use',
+          id,
+          name: 'web_search',
+          input: { action: 'search', ...(query ? { query } : {}), queries: query ? [query] : [] },
+          caller: { type: 'direct' },
+          kind: 'search',
+        }
+      }
       if (
-        !isString(value.id) ||
+        !['deepseek_web_search', 'deepseek_read_url'].includes(name) ||
         !['search', 'deep_search', 'read_link', 'image_search', 'deep_image_search'].includes(
           value.kind as string
         ) ||
-        !['deepseek_web_search', 'deepseek_read_url'].includes(value.name as string) ||
-        !isRecord(input)
+        !isRecord(value.input)
       ) {
         return null
       }
+      const input = value.input
       switch (input.action) {
         case 'search':
           if (!Array.isArray(input.queries) || !input.queries.every(isString)) {
@@ -81,36 +100,48 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       }
       break
     }
-    case 'web_search_tool_result':
-      if (
-        !isString(value.tool_use_id) ||
-        !['search', 'deep_search', 'image_search', 'deep_image_search'].includes(
-          value.kind as string
-        ) ||
-        !Array.isArray(value.content)
-      ) {
+    case 'web_search_tool_result': {
+      if (!isString(value.tool_use_id) || !Array.isArray(value.content)) {
         return null
       }
+      const kind = ['search', 'deep_search', 'image_search', 'deep_image_search'].includes(
+        value.kind as string
+      )
+        ? (value.kind as 'search' | 'deep_search' | 'image_search' | 'deep_image_search')
+        : 'search'
+      const content: (WebSearchResult | WebSearchToolResultError)[] = []
+      for (const item of value.content) {
+        if (!isRecord(item)) {
+          continue
+        }
+        if (item.type === 'web_search_tool_result_error') {
+          if (isString(item.error_code)) {
+            content.push({ type: 'web_search_tool_result_error', error_code: item.error_code })
+          }
+          continue
+        }
+        if (item.type !== 'web_search_result' || !isString(item.url) || !isString(item.title)) {
+          continue
+        }
+        content.push({
+          type: 'web_search_result',
+          title: item.title,
+          url: item.url,
+          ...(isString(item.image_url) ? { image_url: item.image_url } : {}),
+          snippet: isString(item.snippet) ? item.snippet : '',
+          site_icon: isString(item.site_icon) ? item.site_icon : null,
+          site_name: isString(item.site_name) ? item.site_name : null,
+          encrypted_content: isString(item.encrypted_content) ? item.encrypted_content : '',
+          page_age: isString(item.page_age) ? item.page_age : null,
+        })
+      }
       return {
-        ...value,
-        content: value.content.filter((item) => {
-          if (!isRecord(item)) {
-            return false
-          }
-          if (item.type === 'web_search_tool_result_error') {
-            return isString(item.error_code)
-          }
-          return (
-            item.type === 'web_search_result' &&
-            isString(item.url) &&
-            isString(item.title) &&
-            isNullableString(item.snippet) &&
-            isNullableString(item.site_name) &&
-            isNullableString(item.site_icon) &&
-            isNullableString(item.page_age)
-          )
-        }),
+        type: 'web_search_tool_result',
+        tool_use_id: value.tool_use_id,
+        kind,
+        content,
       } as OutputBlockStart
+    }
     case 'web_fetch_tool_result': {
       const content = value.content
       if (
@@ -160,6 +191,8 @@ const readDelta = (value: unknown): ContentBlockDelta | null => {
       return isString(value.signature) ? (value as ContentBlockDelta) : null
     case 'citations_delta':
       return isCitation(value.citation) ? (value as ContentBlockDelta) : null
+    case 'input_json_delta':
+      return isString(value.partial_json) ? (value as ContentBlockDelta) : null
     default:
       return null
   }

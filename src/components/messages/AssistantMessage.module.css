@@ -46,6 +46,147 @@
   }
 }
 
+.images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+
+.imageFigure {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background-color: var(--dsw-alias-bg-skeleton);
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  figcaption {
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+.imageFrame {
+  position: relative;
+}
+
+.imageOverlay,
+.imageError {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  color: var(--dsw-static-neutral-bluish-00);
+  font-size: 13px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.imageError {
+  color: var(--dsw-alias-state-error-primary);
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.imagePlaceholder {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  aspect-ratio: 1 / 1;
+  padding: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: center;
+  background:
+    linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.22) 40%, transparent 60%),
+    var(--dsw-alias-bg-skeleton);
+  background-size: 220% 100%;
+  animation: imageShimmer 1.6s linear infinite;
+  overflow: hidden;
+}
+
+.imagePlaceholderFailed {
+  animation: none;
+  color: var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-bg-skeleton);
+}
+
+.imageSpinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: imageSpin 0.8s linear infinite;
+  opacity: 0.75;
+}
+
+.imageProgress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+
+  span {
+    display: block;
+    width: 40%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, transparent, #fff, transparent);
+    animation: imageProgress 1.4s ease-in-out infinite;
+  }
+}
+
+.imagePlaceholder .imageProgress {
+  inset: auto 16px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+
+  span {
+    background: linear-gradient(90deg, transparent, var(--dsw-alias-brand-primary), transparent);
+  }
+}
+
+@keyframes imageSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes imageShimmer {
+  from {
+    background-position: 220% 0;
+  }
+  to {
+    background-position: -220% 0;
+  }
+}
+
+@keyframes imageProgress {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
 .notice {
   display: flex;
   align-items: flex-start;

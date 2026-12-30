@@ -97,6 +97,7 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
 ) => {
   const anchorRef = useRef<T | null>(null) as MutableRefObject<T | null>
   const floatingRef = useRef<F | null>(null) as MutableRefObject<F | null>
+  const lastAnchorRect = useRef<DOMRect | null>(null)
   const [position, setPosition] = useState<AnchoredPosition | null>(null)
 
   /** 位置没有实际变化时不更新状态，避免重新测量引起多余渲染 */
@@ -128,7 +129,17 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
     if (!anchor || !floating) {
       return
     }
-    const rect = anchor.getBoundingClientRect()
+    let rect = anchor.getBoundingClientRect()
+    // 触发元素在打开期间被 hover 规则隐藏（如会话项的「更多」按钮）时保留上一次有效位置，
+    // 否则空矩形会把浮层推到视口左上角。
+    if (rect.width === 0 && rect.height === 0) {
+      if (!lastAnchorRect.current) {
+        return
+      }
+      rect = lastAnchorRect.current
+    } else {
+      lastAnchorRect.current = rect
+    }
     const spaceAbove = rect.top - offset - VIEWPORT_PADDING
     const spaceBelow = window.innerHeight - rect.bottom - offset - VIEWPORT_PADDING
 
@@ -192,6 +203,7 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
 
   useEffect(() => {
     if (!open) {
+      lastAnchorRect.current = null
       setPosition(null)
     }
   }, [open])

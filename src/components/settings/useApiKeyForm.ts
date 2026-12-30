@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ApiError, verifyApiKey } from '../../services/api/client.js'
+import { ApiError, verifyProviderApiKey } from '../../services/api/client.js'
 import { classifyApiError } from '../../services/api/errors.js'
-import { setApiKey } from '../../services/settings.js'
+import { getActiveProvider, setApiKey } from '../../services/settings.js'
 import { useTranslate } from '../../i18n/index.js'
 
 /** 输入 API Key 后先用 GET /models 校验，通过才保存 */
@@ -35,7 +35,7 @@ export const useApiKeyForm = (onSaved?: () => void) => {
     setVerifying(true)
     setFailure(null)
     try {
-      await verifyApiKey(apiKey)
+      await verifyProviderApiKey(getActiveProvider(), apiKey)
       setApiKey(apiKey)
       setValue('')
       onSaved?.()

@@ -11,7 +11,13 @@ import {
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
-import { useSettings } from '../settings.js'
+import { prepareLocalFile, type LocalFileData } from '../files/localFile.js'
+import {
+  providerSupportsImageGeneration,
+  providerSupportsSearch,
+  usesDeepseekExtensions,
+} from '../providers/capabilities.js'
+import { getActiveModel, getActiveProvider, getProvider, useSettings } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -26,6 +32,7 @@ import {
   applyEvent,
   canContinueReply,
   getContextRounds,
+  getReplyText,
   settleReply,
   toRequestMessages,
 } from './reply.js'
@@ -38,8 +45,12 @@ import {
   type SessionSummary,
   type UserMessage,
 } from './types.js'
+import {
+  reasoningLevelEnablesThinking,
+  resolveModelReasoningLevel,
+} from '../providers/reasoning.js'
 
-/** deepseek-flash 同时支持深度思考与图片输入 */
+/** Old histories may not have a model. Keep DeepSeek Flash as the compatibility fallback. */
 const MODEL: ChatModel = 'deepseek-flash'
 /** 所有生成请求统一携带的助手身份说明 */
 const SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。'
@@ -65,6 +76,91 @@ const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
 
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
 const titleRequests = new Set<AbortController>()
+
+/** 标题生成只输出标题本身，限制首行与长度 */
+const cleanGeneratedTitle = (raw: string) => {
+  const line = raw
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .find(Boolean)
+  if (!line) {
+    return ''
+  }
+  return line
+    .replace(/^(?:标题|title)\s*[:：]\s*/i, '')
+    .replace(/^[#*"'“”‘’《》[\]()（）]+/, '')
+    .replace(/[#*"'“”‘’《》[\]()（）]+$/, '')
+    .replace(/[。.!！?？]+$/, '')
+    .trim()
+    .slice(0, 40)
+}
+
+/**
+ * 非 DeepSeek 扩展协议没有服务端标题字段，使用同一供应商模型单独生成一条简短标题。
+ * 不携带工具和深度思考，避免额外调用产生工具副作用或过长耗时。
+ */
+const generateSessionTitle = async (
+  sessionId: string,
+  controller: AbortController,
+  provider: ReturnType<typeof getProvider>,
+  model: string,
+  question: string,
+  answer: string
+) => {
+  try {
+    const body: CreateMessageRequest = {
+      model,
+      system:
+        '你负责为对话生成简短标题。只输出标题本身，不要引号、标点或解释，使用与用户问题相同的语言。',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            '用户问题：',
+            question.slice(0, 1200) || '（仅包含附件）',
+            '',
+            '助手回答：',
+            answer.slice(0, 1600) || '（无文字内容）',
+            '',
+            '请为这段对话生成一个简短标题。',
+          ].join('\n'),
+        },
+      ],
+      thinking: { type: 'disabled' },
+      tools: [],
+      safety_check: SAFETY_CHECK,
+    }
+    let text = ''
+    for await (const event of streamMessage(
+      provider.apiKey ?? '',
+      body,
+      controller.signal,
+      provider,
+      { deepseekExtensions: usesDeepseekExtensions(provider) }
+    )) {
+      if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+        text += event.content_block.text
+      } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+        text += event.delta.text
+      }
+    }
+    if (controller.signal.aborted) {
+      return
+    }
+    const title = cleanGeneratedTitle(text)
+    if (!title || get().importingHistory) {
+      return
+    }
+    const session = getSession(sessionId)
+    if (!session || session.title) {
+      return
+    }
+    updateSession(sessionId, (current) => (current.title ? current : { ...current, title }))
+    persist(sessionId)
+  } catch {
+    // 标题生成失败不影响主回答，保留空标题等待用户重命名或下一次请求重试
+  }
+}
 
 type ChatState = {
   ready: boolean
@@ -260,16 +356,36 @@ export const bindChatPersistence = () => {
   }
 }
 
-/** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
-const createReply = (): AssistantMessage => {
-  const { thinking, search } = useSettings.getState()
+/** 按当前模型推理等级创建回复；智能搜索控制 deepseek_web_search。 */
+const createReply = (selection?: {
+  providerId?: string
+  modelId?: string
+  reasoningEffort?: string
+}): AssistantMessage => {
+  const {
+    thinking: thinkingPreference,
+    search,
+    imageGeneration: imageGenerationPreference,
+    activeProviderId,
+  } = useSettings.getState()
+  const providerId = selection?.providerId ?? activeProviderId
+  const provider = getProvider(providerId)
+  const model = provider.models[selection?.modelId ?? provider.modelId] ?? getActiveModel()
+  const reasoningEffort = resolveModelReasoningLevel(
+    model,
+    selection?.reasoningEffort ?? provider.reasoningEffort,
+    thinkingPreference
+  )
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
-    model: MODEL,
-    thinking,
-    search,
+    model: model?.id ?? (provider.modelId || MODEL),
+    provider: providerId,
+    reasoningEffort,
+    thinking: reasoningLevelEnablesThinking(model, reasoningEffort),
+    search: search && providerSupportsSearch(provider),
+    imageGeneration: imageGenerationPreference && providerSupportsImageGeneration(provider),
     prefix: true,
     status: 'pending',
     blocks: [],
@@ -548,6 +664,25 @@ const removeSessionData = async (id: string): Promise<boolean> => {
 
 export const stopReply = (sessionId: string) => getStreamController(sessionId)?.abort()
 
+/** Persist the model selection shown in the chat input for one conversation. */
+export const setSessionModelSelection = (
+  sessionId: string,
+  providerId: string,
+  modelId: string,
+  reasoningEffort?: string
+) => {
+  if (get().importingHistory || !getSession(sessionId)) {
+    return
+  }
+  updateSession(sessionId, (session) => ({
+    ...session,
+    providerId,
+    modelId,
+    ...(reasoningEffort ? { reasoningEffort } : { reasoningEffort: undefined }),
+  }))
+  persist(sessionId)
+}
+
 /**
  * 提交指定会话的最新草稿；null 表示新建会话。
  * 同步接收成功才清空草稿，附件原件由会话接管；保存失败仍通过保存入口重试。
@@ -590,6 +725,15 @@ export const sendMessage = (targetSessionId: string | null) => {
   if (!current) {
     return false
   }
+  const reply = createReply(
+    current.providerId
+      ? {
+          providerId: current.providerId,
+          modelId: current.modelId,
+          reasoningEffort: current.reasoningEffort,
+        }
+      : undefined
+  )
   const history = getVisibleMessages(current)
   const question: UserMessage = {
     id: createId(),
@@ -607,10 +751,12 @@ export const sendMessage = (targetSessionId: string | null) => {
     })),
     createdAt: now,
   }
-  const reply = createReply()
   updateSession(sessionId, (session) => ({
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
     updatedAt: now,
+    providerId: reply.provider ?? session.providerId,
+    modelId: reply.model ?? session.modelId ?? undefined,
+    reasoningEffort: reply.reasoningEffort,
   }))
   if (files.length > 0) {
     pendingFiles.set(sessionId, [
@@ -641,10 +787,17 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
     return
   }
   const history = path.slice(0, index - 1)
-  const reply = createReply()
+  const reply = createReply({
+    providerId: session.providerId,
+    modelId: session.modelId,
+    reasoningEffort: session.reasoningEffort,
+  })
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, question.id, [reply]),
     updatedAt: Date.now(),
+    providerId: reply.provider ?? s.providerId,
+    modelId: reply.model ?? s.modelId ?? undefined,
+    reasoningEffort: reply.reasoningEffort,
   }))
   persist(sessionId)
   void streamReply(sessionId, reply, { history, question })
@@ -673,10 +826,17 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
     files: previous.files,
     createdAt: Date.now(),
   }
-  const reply = createReply()
+  const reply = createReply({
+    providerId: session.providerId,
+    modelId: session.modelId,
+    reasoningEffort: session.reasoningEffort,
+  })
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, path[index - 1]?.id ?? null, [question, reply]),
     updatedAt: Date.now(),
+    providerId: reply.provider ?? s.providerId,
+    modelId: reply.model ?? s.modelId ?? undefined,
+    reasoningEffort: reply.reasoningEffort,
   }))
   persist(sessionId)
   void streamReply(sessionId, reply, { history: path.slice(0, index), question })
@@ -714,13 +874,30 @@ export const continueReply = (sessionId: string, messageId: string) => {
   ) {
     return
   }
-  const { thinking, search } = useSettings.getState()
+  const {
+    thinking: thinkingPreference,
+    search,
+    imageGeneration: imageGenerationPreference,
+    activeProviderId,
+  } = useSettings.getState()
+  const providerId = session.providerId ?? activeProviderId
+  const provider = getProvider(providerId)
+  const selectedModel = provider.models[session.modelId ?? provider.modelId]
+  const model = selectedModel ?? provider.models[previous.model ?? provider.modelId]
+  const reasoningEffort = resolveModelReasoningLevel(
+    model,
+    session.reasoningEffort ?? provider.reasoningEffort,
+    thinkingPreference
+  )
   const reply: AssistantMessage = {
     ...previous,
-    // 未记录请求配置的回复，续写时使用默认模型和当前开关。
-    model: previous.model ?? MODEL,
-    thinking: previous.thinking ?? thinking,
-    search: previous.search ?? search,
+    // Continue with the model currently selected in the chat input.
+    model: selectedModel?.id ?? previous.model ?? provider.modelId ?? MODEL,
+    provider: providerId,
+    reasoningEffort,
+    thinking: reasoningLevelEnablesThinking(model, reasoningEffort),
+    search: search && providerSupportsSearch(provider),
+    imageGeneration: imageGenerationPreference && providerSupportsImageGeneration(provider),
     status: 'pending',
     stopReason: undefined,
     stopDetails: undefined,
@@ -791,19 +968,22 @@ const saveServerIds = (sessionId: string, serverIds: ReadonlyMap<string, string 
  * 附件的服务端 id：已有直接用；正在上传的等待同一任务；否则读取本地原件补传。
  * 本地也没有原件（导入的文档附件只有元数据）时返回 null，该附件只展示、不进入请求。
  */
-const ensureServerId = async (apiKey: string, file: FileAttachment): Promise<string | null> => {
+const ensureServerId = async (
+  provider: ReturnType<typeof getProvider>,
+  file: FileAttachment
+): Promise<string | null> => {
   if (file.serverId) {
     return file.serverId
   }
   const task = useUploads.getState().tasks[file.id]
-  if (task?.status === 'done') {
+  if (task?.status === 'done' && task.serverId) {
     return task.serverId
   }
   const blob = await db.loadFile(file.id)
   if (!blob) {
     return null
   }
-  return uploadAttachment(apiKey, file.id, blob, file.name, file.isImage)
+  return uploadAttachment(provider.apiKey ?? '', file.id, blob, file.name, file.isImage)
 }
 
 /** 用会话里的最新消息替换请求快照：重传前会重置附件的 serverId，快照必须跟着更新 */
@@ -822,18 +1002,62 @@ const refreshRequest = (sessionId: string, request: Request): Request => {
   }
 }
 
-/**
- * 发送前补齐附件的 serverId。
- * - 本轮提问的附件并行补齐，任一失败则整体失败，已成功的照常写回，重试时复用成功结果；
- * - 历史轮次（仅进入上下文的）中没有 serverId 的附件，多为导入的图片：从最新的消息往前逐张补传，
- *   失败静默跳过，该附件不进入本次请求，下次发送时再试。
- */
-const prepareFiles = async (sessionId: string, request: Request, signal: AbortSignal) => {
+type PreparedRequest = {
+  request: Request
+  localFiles?: ReadonlyMap<string, LocalFileData>
+  /** 本轮是否实际按 DeepSeek 扩展接口发送 */
+  deepseekExtensions: boolean
+}
+
+/** 从 IndexedDB 读取原件，准备为内联 base64 / 提取文本 */
+const prepareLocalFiles = async (
+  sessionId: string,
+  request: Request,
+  signal: AbortSignal
+): Promise<ReadonlyMap<string, LocalFileData>> => {
+  const localFiles = new Map<string, LocalFileData>()
+  const attachments = new Map<string, FileAttachment>()
+  const addFiles = (files: FileAttachment[]) => {
+    for (const file of files) {
+      attachments.set(file.id, file)
+    }
+  }
+  addFiles(request.question.files)
+  for (const [user] of getContextRounds(request.history)) {
+    addFiles(user.files)
+  }
+  for (const file of attachments.values()) {
+    throwIfAborted(signal)
+    try {
+      const pending = pendingFiles.get(sessionId)?.find((entry) => entry.id === file.id)
+      const blob = pending?.blob ?? (await db.loadFile(file.id))
+      if (!blob) {
+        continue
+      }
+      throwIfAborted(signal)
+      localFiles.set(
+        file.id,
+        await prepareLocalFile(blob, file.name, file.mimeType, file.isImage, signal)
+      )
+    } catch {
+      if (signal.aborted) {
+        throw getAbortReason(signal)
+      }
+      // 本地没有原件或解析失败时保留文件名占位，不阻断其余内容。
+    }
+  }
+  return localFiles
+}
+
+/** DeepSeek 扩展：通过 Files API 补齐所有附件的 serverId */
+const prepareDeepseekFiles = async (
+  sessionId: string,
+  request: Request,
+  signal: AbortSignal,
+  provider: ReturnType<typeof getProvider>
+): Promise<Request> => {
   const epoch = historyEpoch
-  // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
-  // 否则快照里仍是旧 id，补传会直接复用它。
   request = refreshRequest(sessionId, request)
-  const apiKey = useSettings.getState().apiKey ?? ''
   const serverIds = new Map<string, string>()
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回 serverId
   const aborted = new Promise<never>((_, reject) => {
@@ -851,7 +1075,7 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
   }
   const uploads = Promise.allSettled(
     request.question.files.map(async (file) => {
-      const serverId = await ensureServerId(apiKey, file)
+      const serverId = await ensureServerId(provider, file)
       if (serverId && serverId !== file.serverId) {
         serverIds.set(file.id, serverId)
       }
@@ -879,7 +1103,7 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
   for (const file of pending.values()) {
     throwIfAborted(signal)
     try {
-      const serverId = await Promise.race([ensureServerId(apiKey, file), aborted])
+      const serverId = await Promise.race([ensureServerId(provider, file), aborted])
       if (serverId) {
         serverIds.set(file.id, serverId)
         saveServerIds(sessionId, new Map([[file.id, serverId]]))
@@ -898,6 +1122,28 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
     question: resolve(request.question),
     prefix: request.prefix,
   }
+}
+
+/**
+ * 发送前准备附件：
+ * - 官方内置 DeepSeek 通过 Files API 补齐 serverId；
+ * - 第三方供应商不论模型都直接从 IndexedDB 读取原件，按各自协议准备为内联 base64 或提取文本。
+ */
+const prepareFiles = async (
+  sessionId: string,
+  request: Request,
+  signal: AbortSignal,
+  provider = getActiveProvider()
+): Promise<PreparedRequest> => {
+  // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
+  // 否则快照里仍是旧 id，补传会直接复用它。
+  request = refreshRequest(sessionId, request)
+  if (!usesDeepseekExtensions(provider)) {
+    const localFiles = await prepareLocalFiles(sessionId, request, signal)
+    return { request, localFiles, deepseekExtensions: false }
+  }
+  const resolved = await prepareDeepseekFiles(sessionId, request, signal, provider)
+  return { request: resolved, deepseekExtensions: true }
 }
 
 /** 本次请求实际会用到的服务端 file_id */
@@ -986,6 +1232,11 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
   const controller = new AbortController()
+  const provider = getProvider(initial.provider)
+  const metadata = provider.models[initial.model ?? provider.modelId]
+  const defaultReasoningEffort =
+    initial.reasoningEffort ??
+    metadata?.reasoningOptions?.flatMap((option) => option.values ?? [])[0]
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
   }
@@ -998,6 +1249,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     updateReply(sessionId, reply)
   }
   streamFlushes.set(sessionId, flush)
+  let shouldGenerateTitle = false
 
   try {
     for (let attempt = 0; ; attempt += 1) {
@@ -1005,7 +1257,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       let preparing = true
       let receivedContent = false
       try {
-        const prepared = await prepareFiles(sessionId, request, controller.signal)
+        const preparedResult = await prepareFiles(sessionId, request, controller.signal, provider)
+        const prepared = preparedResult.request
         preparing = false
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix
@@ -1014,25 +1267,42 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
+        const deepseekExtensions = preparedResult.deepseekExtensions
         const messages = toRequestMessages(
           prepared.history,
           prepared.question,
           prepared.prefix,
           initial.thinking ?? false,
-          latestReminder
+          latestReminder,
+          !deepseekExtensions,
+          preparedResult.localFiles,
+          !deepseekExtensions
         )
         const events = streamMessage(
-          useSettings.getState().apiKey ?? '',
+          provider.apiKey ?? '',
           {
             model: initial.model ?? MODEL,
             system: SYSTEM_PROMPT,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+            ...(initial.thinking &&
+            defaultReasoningEffort &&
+            (provider.protocol !== 'anthropic' || deepseekExtensions)
+              ? {
+                  reasoning_effort: defaultReasoningEffort,
+                }
+              : {}),
             safety_check: SAFETY_CHECK,
-            tools: serverTools(initial.search ?? false),
+            tools: deepseekExtensions ? serverTools(initial.search ?? false) : [],
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
-          controller.signal
+          controller.signal,
+          provider,
+          {
+            search: initial.search ?? false,
+            imageGeneration: initial.imageGeneration ?? false,
+            deepseekExtensions,
+          }
         )
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {
@@ -1105,6 +1375,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       }
     }
   } finally {
+    shouldGenerateTitle =
+      titleRequests.has(controller) &&
+      !controller.signal.aborted &&
+      reply.status === 'done' &&
+      !getSession(sessionId)?.title
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)
@@ -1115,5 +1390,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       ),
     }))
     persist(sessionId)
+    if (shouldGenerateTitle) {
+      const question = request.question.content
+      const answer = getReplyText(reply)
+      const model = initial.model ?? provider.modelId ?? MODEL
+      // 保存会话后异步生成标题，不阻塞回复结束
+      void generateSessionTitle(sessionId, controller, provider, model, question, answer)
+    }
   }
 }

@@ -12,6 +12,7 @@ export const FallbackImage = memo(function FallbackImage({
   skeletonClassName,
   fallbackClassName,
   style,
+  onError,
 }: {
   src: string
   /** 加载失败（或 src 为空）时展示的兜底内容 */
@@ -24,6 +25,8 @@ export const FallbackImage = memo(function FallbackImage({
   /** 兜底内容包裹层类名 */
   fallbackClassName: string
   style: CSSProperties | undefined
+  /** 图片加载失败时回调，用于尝试下一个候选图标地址 */
+  onError?: () => void
 }) {
   const [loadResult, setLoadResult] = useState<'loading' | 'error' | 'loaded'>(
     src ? 'loading' : 'error'
@@ -35,8 +38,12 @@ export const FallbackImage = memo(function FallbackImage({
         <img
           src={src}
           alt=""
+          referrerPolicy="no-referrer"
           onLoad={() => setLoadResult('loaded')}
-          onError={() => setLoadResult('error')}
+          onError={() => {
+            setLoadResult('error')
+            onError?.()
+          }}
           style={{ display: loadResult === 'loaded' ? 'block' : 'none' }}
           className={imgClassName}
         />

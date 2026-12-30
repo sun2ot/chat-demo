@@ -500,3 +500,335 @@
     max-width: 100%;
   }
 }
+
+.providers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 20px;
+}
+
+.providerIntro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0 4px;
+}
+
+.providerAdd {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.providerAddTitle {
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.providerAddRow,
+.providerFieldRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.providerAddRow > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.providerAddRow .providerInput {
+  flex: 1 1 180px;
+}
+
+.providerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.providerCardActive {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary);
+}
+
+.providerCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.providerIdentity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.providerInput.providerNameInput {
+  flex: 0 1 240px;
+  width: min(240px, 100%);
+  min-width: 140px;
+}
+
+.providerBadge,
+.providerProtocol,
+.modelChip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--dsw-specific-selector);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.providerProtocol {
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-text);
+}
+
+.providerEndpoint {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.providerField {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.providerInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--ds-control-height-m);
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 9px;
+  outline: none;
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  transition: border-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.providerInput:focus {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.providerInput::placeholder {
+  color: var(--dsw-alias-label-caption);
+}
+
+.modelDetails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.modelChip {
+  min-height: 18px;
+  padding: 1px 6px;
+}
+
+.providerCardActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.providerEmpty,
+.providerFootnote {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.providerFootnote {
+  padding: 0 2px;
+}
+
+.customProviderForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media not all and (min-width: 768px) {
+  .providerAddRow,
+  .providerFieldRow {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .providerAddRow > :first-child {
+    flex-basis: auto;
+  }
+
+  .providerCardHeader {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .modelEditorLimits {
+    flex-direction: column;
+  }
+}
+
+.providerFetchRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modelImport {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.modelImportList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.modelImportRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.modelImportRow input,
+.checkLabel input {
+  accent-color: var(--dsw-alias-brand-primary);
+}
+
+.modelImportName {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.modelEditorChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.checkLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.modelEditorGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modelEditorLabel {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.modelPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.modelPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.modelPill input {
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+  pointer-events: none;
+}
+
+.modelPill:hover,
+.modelPillSelected {
+  border-color: var(--dsw-alias-button-ghost-active-border);
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-text);
+}
+
+.modelEditorLimits {
+  display: flex;
+  gap: 8px;
+}
+
+.modelEditorLimits > .providerField {
+  min-width: 0;
+}
+
+@media not all and (min-width: 768px) {
+  .modelEditorLimits {
+    flex-direction: column;
+  }
+}

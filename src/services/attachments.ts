@@ -151,7 +151,7 @@ const enqueueUpload = (
  */
 export type UploadTask =
   | { status: 'uploading' }
-  | { status: 'done'; serverId: string }
+  | { status: 'done'; serverId: string | null }
   | { status: 'error'; error: TranslationMessage; retryable: boolean }
 
 type UploadState = { tasks: Record<string, UploadTask> }
@@ -166,6 +166,11 @@ const setTask = (id: string, task: UploadTask | null) =>
   }))
 
 const pending = new Map<string, { promise: Promise<string>; controller: AbortController }>()
+
+/** 不需要 Files API 的模型在本地准备附件；标记完成即可发送 */
+export const registerLocalAttachment = (id: string) => {
+  setTask(id, { status: 'done', serverId: null })
+}
 
 /** 开始（或复用进行中的）上传，返回服务端 file_id；失败时任务记为 error 并抛出原错误 */
 export const uploadAttachment = (

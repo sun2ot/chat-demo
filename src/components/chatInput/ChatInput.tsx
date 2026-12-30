@@ -2,12 +2,17 @@ import clsx from 'clsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
   IconGlobeLanguageOutline14,
+  IconImageOutline16,
   IconPaperclipOutline16,
   IconSendOutline16,
   IconStopFill16,
-  IconThinkOutline14,
 } from '../base/icons.js'
-import { setSearch, setThinking, useSettings } from '../../services/settings.js'
+import { setImageGeneration, setSearch, useSettings } from '../../services/settings.js'
+import {
+  modelSupportsAttachments,
+  providerSupportsImageGeneration,
+  providerSupportsSearch,
+} from '../../services/providers/capabilities.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -31,10 +36,11 @@ import { DraftAttachments } from './DraftAttachments.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
 import { Spectrum } from './Spectrum.js'
+import { ModelSelector } from './ModelSelector.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
 
-/** 输入框：自适应高度的文本框 + 文件 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
+/** 输入框：自适应高度的文本框 + 模型与推理等级 + 智能搜索 + 文件、语音与发送 / 停止 */
 export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: string | null }) {
   // 切换目标时释放录音、转写和 DOM 状态；文字与附件由草稿服务保留。
   return <Input key={sessionId === null ? 'new' : `session:${sessionId}`} sessionId={sessionId} />
@@ -49,13 +55,30 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
-  const thinking = useSettings((state) => state.thinking)
+  const providerState = useSettings((state) => ({
+    providers: state.providers,
+    activeProviderId: state.activeProviderId,
+  }))
+  const sessionSelection = useChatStore((state) => {
+    const session = sessionId ? state.sessionCache[sessionId] : undefined
+    return session ? { providerId: session.providerId, modelId: session.modelId } : null
+  })
+  const activeProvider =
+    providerState.providers.find(
+      (provider) => provider.id === (sessionSelection?.providerId ?? providerState.activeProviderId)
+    ) ?? providerState.providers[0]
+  const activeModel = activeProvider?.models[sessionSelection?.modelId ?? activeProvider.modelId]
+  const searchSupported = activeProvider ? providerSupportsSearch(activeProvider) : false
+  const imageSupported = activeProvider ? providerSupportsImageGeneration(activeProvider) : false
+  const attachmentSupported = modelSupportsAttachments(activeModel)
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  const imageGeneration = useSettings((state) => state.imageGeneration)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const togglesRef = useRef<HTMLDivElement>(null)
+  const ensureSelectedProviderKey = () => ensureApiKey(activeProvider?.id)
 
   useLayoutEffect(() => {
     const toggles = togglesRef.current
@@ -75,21 +98,32 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }, [t])
 
   const acceptFiles = (files: File[]) => {
-    if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
+    if (
+      files.length === 0 ||
+      !activeProvider ||
+      !attachmentSupported ||
+      useChatStore.getState().importingHistory ||
+      !ensureSelectedProviderKey()
+    ) {
       return
     }
-    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '')
+    const error = addDraftFiles(sessionId, files, activeProvider)
     if (error) {
       showToast(error)
     }
   }
   const retryFile = useCallback(
     (id: string) => {
-      if (!useChatStore.getState().importingHistory && ensureApiKey()) {
-        retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '')
+      if (
+        activeProvider &&
+        !useChatStore.getState().importingHistory &&
+        attachmentSupported &&
+        ensureApiKey(activeProvider.id)
+      ) {
+        retryDraftAttachment(sessionId, id, activeProvider)
       }
     },
-    [sessionId]
+    [activeProvider, attachmentSupported, sessionId]
   )
   const removeFile = useCallback(
     (id: string) => {
@@ -141,7 +175,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
-    if (!ensureApiKey() || !sendMessage(sessionId)) {
+    if (!ensureSelectedProviderKey() || !sendMessage(sessionId)) {
       return
     }
     stopReadAloud()
@@ -200,30 +234,33 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}
+        <ModelSelector sessionId={sessionId} />
+        {/* 智能搜索开关，tooltip 在按钮上方 */}
         <div ref={togglesRef} className={styles.toggles}>
-          <Tooltip content={t('deactivatedThinkTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, thinking && styles.selected)}
-              aria-label={t('thinkingSwitch')}
-              aria-pressed={thinking}
-              onClick={() => setThinking(!thinking)}
-            >
-              <IconThinkOutline14 />
-              <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
-            </button>
-          </Tooltip>
           <Tooltip content={t('deactivatedSearchTooltip')}>
             <button
               type="button"
               className={clsx(styles.toggle, search && styles.selected)}
               aria-label={t('search')}
               aria-pressed={search}
+              disabled={!searchSupported}
               onClick={() => setSearch(!search)}
             >
               <IconGlobeLanguageOutline14 />
               <span className={styles.toggleLabel}>{t('search')}</span>
+            </button>
+          </Tooltip>
+          <Tooltip content={t('deactivatedImageTooltip')}>
+            <button
+              type="button"
+              className={clsx(styles.toggle, imageGeneration && styles.selected)}
+              aria-label={t('imageGeneration')}
+              aria-pressed={imageGeneration}
+              disabled={!imageSupported}
+              onClick={() => setImageGeneration(!imageGeneration)}
+            >
+              <IconImageOutline16 />
+              <span className={styles.toggleLabel}>{t('imageGeneration')}</span>
             </button>
           </Tooltip>
         </div>
@@ -235,7 +272,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             onClick={() => {
               if (
                 voice.status !== 'idle' ||
-                (!useChatStore.getState().importingHistory && ensureApiKey())
+                (!useChatStore.getState().importingHistory && ensureSelectedProviderKey())
               ) {
                 void voice.toggle()
               }
@@ -246,8 +283,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             tone="primary"
             icon={<IconPaperclipOutline16 />}
             tooltip={t('uploadFile')}
-            disabled={importingHistory}
-            onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+            disabled={importingHistory || !attachmentSupported}
+            onClick={() => ensureSelectedProviderKey() && fileInputRef.current?.click()}
           />
           <input
             ref={fileInputRef}

@@ -4,8 +4,10 @@ import type {
   MessageParam,
   MessageStreamEvent,
   OutputBlockStart,
+  ServerToolInput,
   TextBlockParam,
 } from '../api/types.js'
+import type { LocalFileData } from '../files/localFile.js'
 import type {
   AssistantMessage,
   FileAttachment,
@@ -17,19 +19,43 @@ import type {
 
 /**
  * 文件按 Files API 的 file_id（附件的 serverId）引用：图片用 image 块，其余用 document 块。
- * 发送前 streamReply 会先补齐 serverId；仍为 null 的是本地没有原件的附件，不进入请求。
+ * 非 DeepSeek 供应商使用本地文件源，由协议适配器转换为内联 base64 或文本。
  */
-const toFileBlocks = (files: FileAttachment[]): FileBlockParam[] =>
-  files.flatMap(({ serverId, isImage }) =>
-    serverId
-      ? [
-          {
-            type: isImage ? 'image' : 'document',
-            source: { type: 'file', file_id: serverId },
+type FileBlockOptions = {
+  /** 随请求发送的本地文件数据，按附件 id 索引 */
+  localFiles?: ReadonlyMap<string, LocalFileData>
+  /** 为 true 时只使用本地文件源，不把 DeepSeek file_id 发给其他供应商 */
+  preferLocal?: boolean
+}
+
+const toFileBlocks = (
+  files: FileAttachment[],
+  { localFiles, preferLocal = false }: FileBlockOptions = {}
+): FileBlockParam[] =>
+  files.flatMap((file): FileBlockParam[] => {
+    const local = localFiles?.get(file.id)
+    if (local && (preferLocal || !file.serverId)) {
+      return [
+        {
+          type: file.isImage ? 'image' : 'document',
+          source: {
+            type: 'local' as const,
+            file_id: file.id,
+            ...local,
           },
-        ]
-      : []
-  )
+        },
+      ]
+    }
+    if (!preferLocal && file.serverId) {
+      return [
+        {
+          type: file.isImage ? 'image' : 'document',
+          source: { type: 'file' as const, file_id: file.serverId },
+        },
+      ]
+    }
+    return []
+  })
 
 const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null => {
   switch (block.type) {
@@ -42,6 +68,15 @@ const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null =
         signature: block.signature,
         startedAt: now,
       }
+    case 'image':
+      return {
+        type: 'image',
+        src: block.src,
+        ...(block.alt ? { alt: block.alt } : {}),
+        ...(block.revisedPrompt ? { revisedPrompt: block.revisedPrompt } : {}),
+        ...(block.status ? { status: block.status } : {}),
+        ...(block.progress ? { progress: block.progress } : {}),
+      }
     case 'server_tool_use':
     case 'web_search_tool_result':
     case 'web_fetch_tool_result':
@@ -49,6 +84,32 @@ const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null =
     default:
       return null
   }
+}
+
+const parsePendingToolInput = (
+  name: string,
+  raw: string,
+  fallback: ServerToolInput
+): ServerToolInput => {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object' && 'action' in parsed) {
+      return parsed as ServerToolInput
+    }
+    if (typeof parsed?.query === 'string') {
+      return { action: 'search', query: parsed.query, queries: [parsed.query] }
+    }
+    if (Array.isArray(parsed?.queries)) {
+      const queries = parsed.queries.filter((item): item is string => typeof item === 'string')
+      return { action: 'search', queries }
+    }
+    if (typeof parsed?.url === 'string' && name.includes('read')) {
+      return { action: 'read_link', url: parsed.url }
+    }
+  } catch {
+    // 不完整的输入继续沿用起始块里的 input
+  }
+  return fallback
 }
 
 const updateBlock = (
@@ -109,6 +170,21 @@ export const applyEvent = (
         if (block.type === 'text' && delta.type === 'citations_delta') {
           return { ...block, citations: [...(block.citations ?? []), delta.citation] }
         }
+        if (block.type === 'server_tool_use' && delta.type === 'input_json_delta') {
+          return {
+            ...block,
+            pendingInput: (block.pendingInput ?? '') + delta.partial_json,
+          }
+        }
+        if (block.type === 'image' && delta.type === 'image_update') {
+          return {
+            ...block,
+            ...(delta.src !== undefined ? { src: delta.src } : {}),
+            ...(delta.status ? { status: delta.status } : {}),
+            ...(delta.progress !== undefined ? { progress: delta.progress } : {}),
+            ...(delta.revisedPrompt !== undefined ? { revisedPrompt: delta.revisedPrompt } : {}),
+          }
+        }
         return block
       })
     }
@@ -118,11 +194,23 @@ export const applyEvent = (
         return next
       }
       blockIndexes.delete(event.index)
-      return updateBlock(next, index, (block) =>
-        block.type === 'thinking' && block.startedAt !== undefined && block.endedAt === undefined
-          ? { ...block, endedAt: now }
-          : block
-      )
+      return updateBlock(next, index, (block) => {
+        if (
+          block.type === 'thinking' &&
+          block.startedAt !== undefined &&
+          block.endedAt === undefined
+        ) {
+          return { ...block, endedAt: now }
+        }
+        if (block.type === 'server_tool_use' && block.pendingInput !== undefined) {
+          const { pendingInput, ...rest } = block
+          return {
+            ...rest,
+            input: parsePendingToolInput(block.name, pendingInput, block.input),
+          }
+        }
+        return block
+      })
     }
     case 'message_delta':
       return {
@@ -153,6 +241,9 @@ export const settleReply = (
     if (reply.stopReason === 'refusal' && (block.type === 'thinking' || block.type === 'text')) {
       return []
     }
+    if (block.type === 'image' && block.status === 'generating') {
+      return [{ ...block, status: status === 'done' && block.src ? 'done' : 'failed' }]
+    }
     return block.type === 'thinking' && block.startedAt !== undefined && block.endedAt === undefined
       ? [{ ...block, endedAt: now }]
       : [block]
@@ -179,14 +270,14 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
         block.type === 'server_tool_use' ||
         block.type === 'web_search_tool_result' ||
         block.type === 'web_fetch_tool_result' ||
+        block.type === 'image' ||
         (block.type === 'text' && block.isTemplate)
     )
   ) {
     return false
   }
   return (
-    reply.status === 'stopped' ||
-    (reply.status === 'done' && reply.stopReason === 'max_tokens')
+    reply.status === 'stopped' || (reply.status === 'done' && reply.stopReason === 'max_tokens')
   )
 }
 
@@ -199,11 +290,22 @@ const isUsableReply = (message: Message): message is AssistantMessage =>
   (message.status === 'done' || message.status === 'stopped') &&
   message.stopReason !== 'refusal' &&
   !message.blocks.some((block) => block.type === 'text' && block.isTemplate) &&
-  getReplyText(message) !== ''
+  (getReplyText(message) !== '' || message.blocks.some((block) => block.type === 'image'))
 
-/** 有文件时用内容块数组：先文件后文本，文件按 Files API 的 file_id 引用 */
-const toUserParam = ({ content, files }: UserMessage): MessageParam => {
-  const blocks = toFileBlocks(files)
+/** 有文件时用内容块数组：先文件后文本；本地附件在请求适配器中转成内联内容 */
+const toUserParam = (
+  { content, files }: UserMessage,
+  fileOptions: FileBlockOptions,
+  includeAttachmentNames = false
+): MessageParam => {
+  const blocks = toFileBlocks(files, fileOptions)
+  if (blocks.length === 0 && includeAttachmentNames && files.length > 0) {
+    const names = files.map((file) => file.name).join(', ')
+    return {
+      role: 'user',
+      content: `${content}${content ? '\n\n' : ''}[Attachments: ${names}]`,
+    }
+  }
   return blocks.length === 0
     ? { role: 'user', content }
     : {
@@ -258,6 +360,13 @@ const toAssistantParam = (
       continue
     }
     text = null
+    if (block.type === 'image') {
+      // 生成图片体积大且历史不回传原图，用占位文本保持该轮上下文完整
+      if (!prefix) {
+        content.push({ type: 'text', text: '[Generated image]' })
+      }
+      continue
+    }
     if (prefix && thinking && block.type === 'thinking') {
       // 续写保留本轮思考，历史轮次的思考省略。
       const { type, thinking, signature } = block
@@ -305,8 +414,12 @@ export const toRequestMessages = (
   question: UserMessage,
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  latestReminder?: string,
+  includeAttachmentNames = false,
+  localFiles?: ReadonlyMap<string, LocalFileData>,
+  preferLocal = false
 ): MessageParam[] => {
+  const fileOptions: FileBlockOptions = { localFiles, preferLocal }
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
@@ -317,15 +430,19 @@ export const toRequestMessages = (
     }
   }
   for (const [user, reply] of getContextRounds(history)) {
-    // 历史提问没有文字、附件也都没有 serverId 时，提问为空，连同回答一起省略。
-    if (!user.content && toFileBlocks(user.files).length === 0) {
+    // 历史提问没有文字、附件也都没有可发送内容时，提问为空，连同回答一起省略。
+    if (
+      !user.content &&
+      toFileBlocks(user.files, fileOptions).length === 0 &&
+      !(includeAttachmentNames && user.files.length > 0)
+    ) {
       continue
     }
     appendReminder(reply.latestReminder)
-    messages.push(toUserParam(user), toAssistantParam(reply))
+    messages.push(toUserParam(user, fileOptions, includeAttachmentNames), toAssistantParam(reply))
   }
   appendReminder(latestReminder)
-  messages.push(toUserParam(question))
+  messages.push(toUserParam(question, fileOptions, includeAttachmentNames))
   if (prefix?.prefix) {
     const assistant = toAssistantParam(prefix, true, thinking)
     // 没有非空白正文或有效思考时直接重发原问题，避免服务端拒绝空 Prefill。

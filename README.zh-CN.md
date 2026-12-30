@@ -34,6 +34,13 @@ pnpm build
 - 附件上传、粘贴与拖拽，语音输入和回复朗读；移动端录音时输入框首行显示实时频谱。
 - Markdown、代码高亮、KaTeX 公式和 Mermaid 图表。
 - 简体中文与英文、浅色与深色主题、移动端布局、位置设置、历史导入导出。
+- 设置中支持从 models.dev 添加可信供应商，也支持配置自定义的 OpenAI Compatible、OpenAI Responses 和 Anthropic 接口。填入 Base URL 与 API Key 后可以获取模型，再以多选方式配置支持的推理等级、上下文与输出上限和多模态输入能力。输入区的模型菜单会合并展示模型与本次推理等级。
+
+### 各协议的模型工具
+
+- **OpenAI Responses**（ChatGPT 官方接口或转发 Responses 的反代）：输入区的「智能搜索」开关会启用官方 `web_search` 工具（失败时自动回退到 `web_search_preview`），「生成图片」开关会启用 `image_generation` 工具，生成的图片直接显示在回复中。
+- **Anthropic / DeepSeek**：标准 Anthropic 模型使用官方 `web_search_20250305` 工具。官方内置 DeepSeek 供应商按默认使用 DeepSeek 扩展接口（`deepseek_web_search`、`deepseek_read_url` 和 Files API）。第三方供应商不按模型名称切换接口，所有模型都按配置的协议处理；同一个供应商卡片可以同时列出 GPT 和 DeepSeek 等模型。
+- **图片与文件输入**：只有官方内置 DeepSeek 会走 Files API 上传。第三方供应商统一按协议从 IndexedDB 读取原件，把图片和 PDF 以内联 base64 发送；文本、代码、CSV 以及 DOCX/XLSX/PPTX 会先在本地提取文字再随请求发送。
 
 ## 数据
 
