@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconDarkOutline16,
   IconDataOutline16,
@@ -17,7 +17,8 @@ import {
   importHistory,
 } from '../../services/chat/backup.js'
 import { useIsMobile } from '../../app/viewport.js'
-import { useChatStore } from '../../services/chat/store.js'
+import { removeSessions, useChatStore } from '../../services/chat/store.js'
+import { downloadBlob } from '../../utils/download.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
   isChineseBrowser,
@@ -74,8 +75,10 @@ const SettingsContent = ({
   // 切换分组不丢失正在输入的 API Key
   const apiKeyEditor = useApiKeyEditor()
   const historyDelete = useHistoryDelete()
+  const historyExport = useHistoryExport()
   const replacingHistory = useChatStore((state) => state.importingHistory)
-  const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
+  const historyBusy =
+    historyImport.busy || historyDelete.busy || historyExport.busy || replacingHistory
   return (
     <>
       <Modal
@@ -84,7 +87,7 @@ const SettingsContent = ({
         className={styles.dialog}
         mainClassName={styles.dialogMain}
         onClose={() => {
-          if (!historyDelete.busy) {
+          if (!historyDelete.busy && !historyExport.busy) {
             historyImport.dismiss()
             closeSettings()
           }
@@ -119,9 +122,10 @@ const SettingsContent = ({
             <>
               <ApiKeyField editor={apiKeyEditor} />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
-              <ExportHistory disabled={historyBusy} />
+              <ExportHistory historyExport={historyExport} disabled={historyBusy} />
               <SettingCell
-                label={t('deleteAllSessions')}
+                label={t('deleteSessionsLabel')}
+                description={t('deleteSessionsDescription')}
                 status={null}
                 action={
                   <Button
@@ -141,62 +145,56 @@ const SettingsContent = ({
         </div>
       </Modal>
       {historyImport.file ? <ImportConfirm historyImport={historyImport} /> : null}
-      {historyDelete.opened ? <DeleteAllConfirm historyDelete={historyDelete} /> : null}
+      {historyExport.pickerOpen ? (
+        <SessionPickerModal
+          title={t('exportSessionsPickerTitle')}
+          defaultAll
+          busy={historyExport.busy}
+          confirmLabel={(count) =>
+            t(historyExport.busy ? 'historyExporting' : 'exportSelectedSessions', { count })
+          }
+          onCancel={historyExport.cancel}
+          onConfirm={(ids) => void historyExport.confirm(ids)}
+        />
+      ) : null}
+      {historyDelete.pickerOpen ? (
+        <SessionPickerModal
+          title={t('deleteSessionsPickerTitle')}
+          description={t('deleteSessionsModalDescription')}
+          confirmVariant="danger"
+          busy={historyDelete.busy}
+          confirmLabel={(count) =>
+            t(historyDelete.busy ? 'historyDeleting' : 'deleteSelectedSessions', { count })
+          }
+          onCancel={historyDelete.cancel}
+          onConfirm={(ids) => void historyDelete.confirm(ids)}
+        />
+      ) : null}
     </>
   )
 }
 
-/** 删除确认保留在设置之上；失败可重试，成功只关闭确认弹窗。 */
-const DeleteAllConfirm = ({
-  historyDelete,
-}: {
-  historyDelete: ReturnType<typeof useHistoryDelete>
-}) => {
-  const t = useTranslate()
-  return (
-    <Modal
-      title={t('deleteAllSessionsModalTitle')}
-      className={styles.deleteConfirm}
-      onClose={historyDelete.cancel}
-      footer={
-        <div className={styles.deleteActions} aria-busy={historyDelete.busy}>
-          <Button
-            variant="outlined"
-            autoFocus
-            disabled={historyDelete.busy}
-            onClick={historyDelete.cancel}
-          >
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="danger"
-            disabled={historyDelete.busy}
-            onClick={() => void historyDelete.confirm()}
-          >
-            {t(historyDelete.busy ? 'historyDeleting' : 'deleteAllSessions')}
-          </Button>
-        </div>
-      }
-    >
-      {t('deleteAllSessionsModalDescription')}
-    </Modal>
-  )
-}
-
 const useHistoryDelete = () => {
-  const [opened, setOpened] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const deleting = useRef(false)
 
-  const confirm = async () => {
-    if (deleting.current) {
+  const confirm = async (ids: string[]) => {
+    if (deleting.current || ids.length === 0) {
       return
     }
     deleting.current = true
     setBusy(true)
     try {
-      await clearHistory()
-      setOpened(false)
+      const sessions = useChatStore.getState().sessions
+      const allSelected =
+        ids.length === sessions.length && sessions.every((session) => ids.includes(session.id))
+      if (allSelected) {
+        await clearHistory()
+      } else if (!(await removeSessions(ids))) {
+        throw new Error('Failed to delete selected chats')
+      }
+      setPickerOpen(false)
       showToast({ key: 'historyDeleted' })
     } catch {
       showToast({ key: 'historyDeleteFailed', type: 'error' })
@@ -207,12 +205,12 @@ const useHistoryDelete = () => {
   }
 
   return {
-    opened,
+    pickerOpen,
     busy,
-    open: () => setOpened(true),
+    open: () => setPickerOpen(true),
     cancel: () => {
       if (!deleting.current) {
-        setOpened(false)
+        setPickerOpen(false)
       }
     },
     confirm,
@@ -571,46 +569,185 @@ const ImportHistory = ({
   )
 }
 
-/** 将全部会话及图片导出为 ZIP 文件并下载 */
-const ExportHistory = ({ disabled }: { disabled: boolean }) => {
-  const t = useTranslate()
-  const empty = useChatStore((state) => state.sessions.length === 0)
+const useHistoryExport = () => {
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status>(null)
+  const exporting = useRef(false)
 
-  const onExport = async () => {
+  const confirm = async (ids: string[]) => {
+    if (exporting.current || ids.length === 0) {
+      return
+    }
+    exporting.current = true
     setBusy(true)
     setStatus(null)
     try {
-      const { name, blob } = await exportHistory()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = name
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      const { name, blob } = await exportHistory(ids)
+      downloadBlob(blob, name)
     } catch (error) {
       setStatus(errorStatus('historyExportFailed', error))
     } finally {
+      exporting.current = false
       setBusy(false)
+      setPickerOpen(false)
     }
   }
+
+  return {
+    pickerOpen,
+    busy,
+    status,
+    open: () => {
+      setStatus(null)
+      setPickerOpen(true)
+    },
+    cancel: () => {
+      if (!exporting.current) {
+        setPickerOpen(false)
+      }
+    },
+    confirm,
+  }
+}
+
+/** 多选会话：用于按勾选导出或删除指定历史对话。 */
+const SessionPickerModal = ({
+  title,
+  description,
+  confirmVariant = 'primary',
+  defaultAll = false,
+  busy,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  title: string
+  description?: string
+  confirmVariant?: 'primary' | 'danger'
+  defaultAll?: boolean
+  busy: boolean
+  confirmLabel: (count: number) => string
+  onCancel: () => void
+  onConfirm: (ids: string[]) => void
+}) => {
+  const t = useTranslate()
+  const sessions = useChatStore((state) => state.sessions)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(
+    () => new Set(defaultAll ? sessions.map((session) => session.id) : [])
+  )
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  const selected = sessions.filter((session) => selectedIds.has(session.id))
+  const selectedCount = selected.length
+  const allSelected = sessions.length > 0 && selectedCount === sessions.length
+  const partiallySelected = selectedCount > 0 && !allSelected
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = partiallySelected
+    }
+  }, [partiallySelected])
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(sessions.map((session) => session.id)))
+  }
+
+  return (
+    <Modal
+      title={title}
+      closable
+      className={styles.sessionPicker}
+      onClose={() => {
+        if (!busy) {
+          onCancel()
+        }
+      }}
+      footer={
+        <>
+          <Button variant="outlined" size="m" autoFocus disabled={busy} onClick={onCancel}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant={confirmVariant}
+            size="m"
+            disabled={busy || selectedCount === 0}
+            onClick={() => onConfirm(selected.map((session) => session.id))}
+          >
+            {confirmLabel(selectedCount)}
+          </Button>
+        </>
+      }
+    >
+      {description ? <div className={styles.sessionPickerDescription}>{description}</div> : null}
+      <div className={styles.sessionPickerToolbar}>
+        <label className={styles.sessionPickerSelectAll}>
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={allSelected}
+            disabled={busy}
+            onChange={toggleSelectAll}
+          />
+          {t(allSelected ? 'deselectAllSessions' : 'selectAllSessions')}
+        </label>
+        <span>{t('selectedSessionsCount', { count: selectedCount })}</span>
+      </div>
+      <div className={styles.sessionPickerList}>
+        {sessions.map((session) => (
+          <label key={session.id} className={styles.sessionPickerItem}>
+            <input
+              type="checkbox"
+              checked={selectedIds.has(session.id)}
+              disabled={busy}
+              onChange={() => toggleSelect(session.id)}
+            />
+            <span className={styles.sessionPickerTitle}>{session.title || t('untitledChat')}</span>
+          </label>
+        ))}
+      </div>
+    </Modal>
+  )
+}
+
+/** 导出所选（默认全选，可取消部分）会话及图片为 ZIP 文件并下载 */
+const ExportHistory = ({
+  historyExport,
+  disabled,
+}: {
+  historyExport: ReturnType<typeof useHistoryExport>
+  disabled: boolean
+}) => {
+  const t = useTranslate()
+  const empty = useChatStore((state) => state.sessions.length === 0)
 
   return (
     <SettingCell
       label={t('exportAllLabel')}
       description={t('historyExportDescription')}
-      status={status}
+      status={historyExport.status}
       action={
         <Button
           variant="outlined"
           size="m"
           className={styles.cellButton}
-          disabled={disabled || busy || empty}
-          onClick={() => void onExport()}
+          disabled={disabled || empty}
+          aria-busy={historyExport.busy}
+          onClick={historyExport.open}
         >
           <IconDownloadOutline16 />
-          {t('exportAllDownload')}
+          {t('exportSessionsAction')}
         </Button>
       }
     />

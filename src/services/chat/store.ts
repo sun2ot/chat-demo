@@ -604,59 +604,77 @@ export const renameSession = (id: string, title: string) => {
  * 删除会话；本地原件仅在没有其他会话引用时清理。远端文件不删：导入、编辑、重新生成都会复用同一个附件，
  * 同一服务端文件可能被多个会话引用，不维护引用计数。
  */
-export const removeSession = (id: string): Promise<boolean> => {
-  const task = removeSessionData(id).finally(() => deletionTasks.delete(task))
+export const removeSession = (id: string): Promise<boolean> => removeSessions([id])
+
+/** 批量删除会话；同一事务删除所选记录与不再被引用的本地原件，全部成功才更新列表。 */
+export const removeSessions = (ids: readonly string[]): Promise<boolean> => {
+  const task = removeSessionsData(ids).finally(() => deletionTasks.delete(task))
   deletionTasks.add(task)
   return task
 }
 
-const removeSessionData = async (id: string): Promise<boolean> => {
-  if (get().importingHistory || deletingSessions.has(id)) {
+const removeSessionsData = async (ids: readonly string[]): Promise<boolean> => {
+  if (get().importingHistory) {
+    return false
+  }
+  const targets = [...new Set(ids)].filter(
+    (id) => !deletingSessions.has(id) && get().sessions.some((session) => session.id === id)
+  )
+  if (targets.length === 0) {
     return false
   }
   const epoch = historyEpoch
-  deletingSessions.add(id)
+  for (const id of targets) {
+    deletingSessions.add(id)
+  }
   try {
-    getStreamController(id)?.abort()
-    // 等本会话的流收尾，避免删除之后又被收尾保存写回来。
-    await waitForIdle(id)
+    for (const id of targets) {
+      getStreamController(id)?.abort()
+    }
+    // 等所选会话的流收尾，避免删除之后又被收尾保存写回来。
+    await Promise.all(targets.map((id) => waitForIdle(id)))
     if (epoch !== historyEpoch) {
       return false
     }
-    await db.deleteSession(id)
+    await db.deleteSessions(targets)
     if (epoch !== historyEpoch) {
       return true
     }
-    sessionLoads.delete(id)
-    sessionAccess.delete(id)
-    unsavedSessions.delete(id)
-    pendingFiles.delete(id)
-    clearDraft(id)
+    for (const id of targets) {
+      sessionLoads.delete(id)
+      sessionAccess.delete(id)
+      unsavedSessions.delete(id)
+      pendingFiles.delete(id)
+      clearDraft(id)
+    }
+    const removed = new Set(targets)
     set((state) => ({
-      sessions: state.sessions.filter((session) => session.id !== id),
+      sessions: state.sessions.filter((session) => !removed.has(session.id)),
       sessionCache: Object.fromEntries(
-        Object.entries(state.sessionCache).filter(([key]) => key !== id)
+        Object.entries(state.sessionCache).filter(([key]) => !removed.has(key))
       ),
       sessionLoadErrors: Object.fromEntries(
-        Object.entries(state.sessionLoadErrors).filter(([key]) => key !== id)
+        Object.entries(state.sessionLoadErrors).filter(([key]) => !removed.has(key))
       ),
       sessionSaveErrors: Object.fromEntries(
-        Object.entries(state.sessionSaveErrors).filter(([key]) => key !== id)
+        Object.entries(state.sessionSaveErrors).filter(([key]) => !removed.has(key))
       ),
-      activeId: state.activeId === id ? null : state.activeId,
+      activeId: state.activeId !== null && removed.has(state.activeId) ? null : state.activeId,
     }))
     return true
   } catch (error) {
     db.reportStorageError('delete session')(error)
     return false
   } finally {
-    deletingSessions.delete(id)
-    // 删除失败时保留会话，并保存停止生成后的最新状态。
-    if (getSession(id)) {
-      if (get().importingHistory) {
-        unsavedSessions.add(id)
-      } else {
-        persist(id)
+    for (const id of targets) {
+      deletingSessions.delete(id)
+      // 删除失败时保留会话，并保存停止生成后的最新状态。
+      if (getSession(id)) {
+        if (get().importingHistory) {
+          unsavedSessions.add(id)
+        } else {
+          persist(id)
+        }
       }
     }
   }

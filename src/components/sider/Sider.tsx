@@ -1,11 +1,21 @@
 import clsx from 'clsx'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
-import { setSiderCollapsed } from '../../services/settings.js'
+import { BackupError, exportHistory } from '../../services/chat/backup.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
-import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
+import { newChat, removeSessions, useChatStore } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
+import { downloadBlob } from '../../utils/download.js'
+import {
+  IconCloseOutline16,
+  IconDownloadOutline16,
+  IconPanelLeftOutline16,
+  IconSelectOutline16,
+  IconSettingsOutline16,
+  IconTrashOutline16,
+  NewChatIcon,
+} from '../base/icons.js'
+import { setSiderCollapsed } from '../../services/settings.js'
 import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
 import { Modal } from '../base/Modal.js'
@@ -22,8 +32,19 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const activeId = useChatStore((state) => state.activeId)
   const [now, setNow] = useState(Date.now)
   const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
-  const [deleting, setDeleting] = useState<SessionSummary | null>(null)
+  const [deleting, setDeleting] = useState<SessionSummary[] | null>(null)
   const [deletePending, setDeletePending] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [exporting, setExporting] = useState(false)
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  const selectedSessions = useMemo(
+    () => sessions.filter((session) => selectedIds.has(session.id)),
+    [sessions, selectedIds]
+  )
+  const selectedCount = selectedSessions.length
+  const allSelected = sessions.length > 0 && selectedCount === sessions.length
+  const partiallySelected = selectedCount > 0 && !allSelected
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -49,17 +70,86 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     }
   }, [])
 
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = partiallySelected
+    }
+  }, [partiallySelected, selecting])
+
+  useEffect(() => {
+    if (selecting && sessions.length === 0) {
+      setSelecting(false)
+      setSelectedIds(new Set())
+    }
+  }, [selecting, sessions.length])
+
+  const exitSelection = () => {
+    setSelecting(false)
+    setSelectedIds(new Set())
+  }
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(sessions.map((session) => session.id)))
+  }
+
+  const onExportSelected = async () => {
+    if (selectedCount === 0 || exporting) {
+      return
+    }
+    setExporting(true)
+    try {
+      const { name, blob } = await exportHistory(selectedSessions.map((session) => session.id))
+      downloadBlob(blob, name)
+    } catch (error) {
+      const message =
+        error instanceof BackupError
+          ? t(error.key)
+          : error instanceof Error
+            ? error.message
+            : String(error)
+      showToast({ key: 'historyExportFailed', params: { message }, type: 'error' })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const busy = deletePending || exporting
+
   return (
     <div className={clsx(styles.sider, mobile && styles.mobile)}>
       <div className={styles.top}>
         <div className={styles.appName}>{t('appName')}</div>
-        <IconButton
-          size="m"
-          icon={<IconPanelLeftOutline16 />}
-          tooltip={t('collapseSiderbarButton')}
-          tooltipPlacement="bottom"
-          onClick={() => (mobile ? closeMobileSider() : setSiderCollapsed(true))}
-        />
+        <div className={styles.topActions}>
+          {sessions.length > 0 ? (
+            <IconButton
+              size="xs"
+              icon={selecting ? <IconCloseOutline16 /> : <IconSelectOutline16 />}
+              tooltip={selecting ? t('cancelSelection') : t('selectSessions')}
+              tooltipPlacement="bottom"
+              aria-pressed={selecting}
+              onClick={() => (selecting ? exitSelection() : setSelecting(true))}
+            />
+          ) : null}
+          <IconButton
+            size="m"
+            icon={<IconPanelLeftOutline16 />}
+            tooltip={t('collapseSiderbarButton')}
+            tooltipPlacement="bottom"
+            onClick={() => (mobile ? closeMobileSider() : setSiderCollapsed(true))}
+          />
+        </div>
       </div>
       <button
         type="button"
@@ -83,25 +173,74 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
                 <SessionItem
                   key={session.id}
                   session={session}
-                  active={session.id === activeId}
-                  onDelete={() => setDeleting(session)}
+                  active={!selecting && session.id === activeId}
+                  selecting={selecting}
+                  selected={selectedIds.has(session.id)}
+                  onToggleSelect={() => toggleSelect(session.id)}
+                  onDelete={() => setDeleting([session])}
                 />
               ))}
             </div>
           ))}
         </div>
       </div>
-      <div className={styles.bottom}>
-        <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
-          <span className={styles.settingsIcon}>
-            <IconSettingsOutline16 />
-          </span>
-          <span className={styles.settingsLabel}>{t('settings')}</span>
-        </button>
+      <div className={clsx(styles.bottom, selecting && styles.selectionBottom)}>
+        {selecting ? (
+          <div className={styles.selectionPanel}>
+            <div className={styles.selectionSummary}>
+              <label className={styles.selectAll}>
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleSelectAll}
+                />
+                {t('selectAllSessions')}
+              </label>
+              <span className={styles.selectedCount}>
+                {t('selectedSessionsCount', { count: selectedCount })}
+              </span>
+            </div>
+            <div className={styles.selectionActions}>
+              <Button
+                variant="outlined"
+                size="s"
+                className={styles.selectionButton}
+                disabled={selectedCount === 0 || busy}
+                aria-busy={exporting}
+                onClick={() => void onExportSelected()}
+              >
+                <IconDownloadOutline16 />
+                {t('exportSelectedSessions', { count: selectedCount })}
+              </Button>
+              <Button
+                variant="dangerOutlined"
+                size="s"
+                className={styles.selectionButton}
+                disabled={selectedCount === 0 || busy}
+                onClick={() => setDeleting(selectedSessions)}
+              >
+                <IconTrashOutline16 />
+                {t('deleteSelectedSessions', { count: selectedCount })}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
+            <span className={styles.settingsIcon}>
+              <IconSettingsOutline16 />
+            </span>
+            <span className={styles.settingsLabel}>{t('settings')}</span>
+          </button>
+        )}
       </div>
       {deleting ? (
         <Modal
-          title={t('deleteSessionModalContentTitle')}
+          title={
+            deleting.length === 1
+              ? t('deleteSessionModalContentTitle')
+              : t('deleteSessionsModalTitle')
+          }
           onClose={() => {
             if (!deletePending) {
               setDeleting(null)
@@ -117,9 +256,14 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
                 disabled={deletePending}
                 onClick={async () => {
                   setDeletePending(true)
+                  const removed = deleting.map((session) => session.id)
                   try {
-                    if (await removeSession(deleting.id)) {
+                    if (await removeSessions(removed)) {
                       setDeleting(null)
+                      exitSelection()
+                      if (removed.length > 1) {
+                        showToast({ key: 'historyDeleted' })
+                      }
                     } else {
                       showToast({ key: 'sessionDeleteFailed', type: 'error' })
                     }
@@ -133,7 +277,9 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             </>
           }
         >
-          {t('deleteSessionWithFilesDescription')}
+          {deleting.length === 1
+            ? t('deleteSessionWithFilesDescription')
+            : t('deleteSessionsModalDescription')}
         </Modal>
       ) : null}
     </div>

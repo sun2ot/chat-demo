@@ -70,6 +70,13 @@ declare const styles: {
   readonly mobileConfirm: string
   readonly importConfirm: string
   readonly importConfirmText: string
+  readonly sessionPicker: string
+  readonly sessionPickerDescription: string
+  readonly sessionPickerToolbar: string
+  readonly sessionPickerSelectAll: string
+  readonly sessionPickerList: string
+  readonly sessionPickerItem: string
+  readonly sessionPickerTitle: string
   readonly deleteConfirm: string
   readonly deleteActions: string
 }

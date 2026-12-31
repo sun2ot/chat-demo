@@ -34,6 +34,13 @@
   color: var(--dsw-alias-brand-primary);
 }
 
+.topActions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
 .newChat {
   position: relative;
   display: flex;
@@ -168,6 +175,72 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.selectionBottom {
+  height: auto;
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
+}
+
+.selectionPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.selectionSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  user-select: none;
+}
+
+.selectAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+
+  input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--dsw-alias-brand-primary);
+    cursor: pointer;
+  }
+}
+
+.selectedCount {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.selectionActions {
+  display: flex;
+  gap: 8px;
+}
+
+.selectionButton {
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13px;
+  white-space: nowrap;
+
+  svg {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+  }
+}
+
 .collapsed {
   position: absolute;
   top: 0;
@@ -223,6 +296,20 @@
   .bottom {
     height: auto;
     padding: 12px 0;
+  }
+
+  .selectionBottom {
+    padding-top: 10px;
+  }
+
+  .selectionSummary {
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .selectionButton {
+    min-height: 40px;
+    font-size: 14px;
   }
 
   .settings {

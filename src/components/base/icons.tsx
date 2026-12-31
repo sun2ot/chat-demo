@@ -9,6 +9,21 @@ export const IconCheckOutline16 = () => (
   </svg>
 )
 
+export const IconSelectOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M3 1.5C2.17157 1.5 1.5 2.17157 1.5 3V13C1.5 13.8284 2.17157 14.5 3 14.5H13C13.8284 14.5 14.5 13.8284 14.5 13V3C14.5 2.17157 13.8284 1.5 13 1.5H3ZM2.9 3C2.9 2.94477 2.94477 2.9 3 2.9H13C13.0552 2.9 13.1 2.94477 13.1 3V13C13.1 13.0552 13.0552 13.1 13 13.1H3C2.94477 13.1 2.9 13.0552 2.9 13V3Z"
+      fill="currentColor"
+    />
+    <path
+      d="M10.875 4.975L7.075 9.05L5.425 7.375L4.325 8.475L7.075 11.225L11.975 6.1L10.875 4.975Z"
+      fill="currentColor"
+    />
+  </svg>
+)
+
 export const IconChevronDownOutline14 = () => (
   <svg width={14} height={14} viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

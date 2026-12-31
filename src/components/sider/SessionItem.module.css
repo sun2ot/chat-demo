@@ -16,6 +16,11 @@
     color: var(--dsw-alias-brand-primary-invert);
   }
 
+  &.selected {
+    background-color: var(--dsw-alias-button-ghost-active-fill);
+    color: var(--dsw-alias-label-primary);
+  }
+
   @media (hover: hover) {
     &:not(.active):hover {
       background-color: var(--dsw-specific-sidebar-nav-item-hover);
@@ -37,6 +42,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   line-height: 18px;
+}
+
+.checkbox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 0;
+  accent-color: var(--dsw-alias-brand-primary);
+  cursor: pointer;
 }
 
 .action {

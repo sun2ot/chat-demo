@@ -178,14 +178,26 @@ export const en = {
   historyImportFailed:
     'File import failed. The file format may be invalid, or the ZIP file may use an older chat export format. Please export your chat history from DeepSeek again and retry the import.',
   historyExportFailed: 'Export failed: {message}',
-  exportAllLabel: 'Export all chats',
+  historyExporting: 'Exporting...',
+  exportAllLabel: 'Export chats',
   historyExportDescription:
-    'Includes all chat history and locally stored images. Other attachments retain file details only. Your API Key is not included.',
-  exportAllDownload: 'Download',
-  deleteAllSessions: 'Delete all chats',
-  deleteAllSessionsModalTitle: 'Once deleted, all chats will be cleared and cannot be recovered.',
-  deleteAllSessionsModalDescription:
-    'Locally saved attachments and unsent drafts will also be deleted.',
+    'Export some or all chats, including locally stored images. Other attachments retain file details only. Your API Key is not included.',
+  exportSessionsAction: 'Export',
+  exportSessionsPickerTitle: 'Select chats to export',
+  deleteSessionsLabel: 'Delete chats',
+  deleteSessionsDescription:
+    'Select one or more local chats to delete. Deleted chats and uploaded files cannot be recovered.',
+  deleteSessionsPickerTitle: 'Select chats to delete',
+  selectSessions: 'Select',
+  cancelSelection: 'Cancel selection',
+  selectAllSessions: 'Select all',
+  deselectAllSessions: 'Deselect all',
+  selectedSessionsCount: '{count} selected',
+  exportSelectedSessions: 'Export ({count})',
+  deleteSelectedSessions: 'Delete ({count})',
+  deleteSessionsModalTitle: 'Delete selected chats?',
+  deleteSessionsModalDescription:
+    'The selected chats and their uploaded files will be permanently deleted and cannot be recovered. Delete them?',
   historyDeleting: 'Deleting...',
   historyDeleted: 'Successfully deleted.',
   historyDeleteFailed: 'Failed to delete chats. Please try again.',

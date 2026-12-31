@@ -123,17 +123,28 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
   ])
 }
 
-/** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
-export const deleteSession = async (sessionId: string): Promise<void> => {
+/** 批量删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
+export const deleteSessions = async (sessionIds: readonly string[]): Promise<void> => {
+  const ids = [...new Set(sessionIds)]
+  if (!ids.length) {
+    return
+  }
   const tx = (await getDB()).transaction(['sessions', 'sessionSummaries', 'files'], 'readwrite')
   await Promise.all([
     (async () => {
       try {
+        const sessions = tx.objectStore('sessions')
         const summaries = tx.objectStore('sessionSummaries')
-        const summary = await summaries.get(sessionId)
-        await tx.objectStore('sessions').delete(sessionId)
-        await summaries.delete(sessionId)
-        for (const id of summary?.fileIds ?? []) {
+        const fileIds = new Set<string>()
+        for (const sessionId of ids) {
+          const summary = await summaries.get(sessionId)
+          await sessions.delete(sessionId)
+          await summaries.delete(sessionId)
+          for (const id of summary?.fileIds ?? []) {
+            fileIds.add(id)
+          }
+        }
+        for (const id of fileIds) {
           if ((await summaries.index('fileIds').count(id)) === 0) {
             await tx.objectStore('files').delete(id)
           }
@@ -146,6 +157,9 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
     tx.done,
   ])
 }
+
+/** 删除单条会话；批量删除共用同一事务实现。 */
+export const deleteSession = (sessionId: string): Promise<void> => deleteSessions([sessionId])
 
 const putFiles = async (store: 'files' | 'filesStaging', files: StoredFile[]) => {
   if (!files.length) {
